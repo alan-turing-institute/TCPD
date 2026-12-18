@@ -38,6 +38,7 @@ jobs:
 
   tcpd-docker:
     name: check TCPD (docker)
+    needs: tcpd-ubuntu
     runs-on: ubuntu-latest
 
     steps:
