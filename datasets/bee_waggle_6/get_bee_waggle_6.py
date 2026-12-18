@@ -22,10 +22,12 @@ import sys
 import time
 
 from functools import wraps
-from urllib.request import urlretrieve
-from urllib.error import URLError
+from http.client import HTTPException
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError, URLError
 
 ZIP_URL = "https://web.archive.org/web/20191114130815if_/https://www.cc.gatech.edu/%7Eborg/ijcv_psslds/psslds.zip"
+USER_AGENT = "TCPD-dataset-builder/1.0 (+https://github.com/alan-turing-institute/TCPD)"
 
 MD5_ZIP = "039843dc15c72fd5450eeb11c6e5599c"
 MD5_JSON = "4f03feafecb3be0b069b3cb0d6b17d4f"
@@ -107,19 +109,34 @@ def validate(checksum, alt_checksums=None):
 
 @validate(MD5_ZIP)
 def download_zip(target_path=None):
-    count = 0
-    while count < 5:
-        count += 1
+    tries = 8
+    for count in range(1, tries + 1):
         try:
-            urlretrieve(ZIP_URL, target_path)
+            req = Request(ZIP_URL, headers={"User-Agent": USER_AGENT})
+            with urlopen(req, timeout=30) as resp:
+                data = resp.read()
+            with open(target_path, "wb") as fp:
+                fp.write(data)
             return
-        except URLError as err:
-            print(
-                "Error occurred (%r) when trying to download zip. Retrying in 5 seconds"
-                % err,
-                sys.stderr,
-            )
-            time.sleep(5)
+        except (URLError, OSError, HTTPException) as err:
+            wait = min(5 * (2 ** (count - 1)), 60)
+            if isinstance(err, HTTPError) and err.headers:
+                retry_after = err.headers.get("Retry-After")
+                if retry_after and retry_after.isdigit():
+                    wait = min(max(wait, int(retry_after)), 120)
+            if count < tries:
+                print(
+                    "(%i/%i) Error occurred (%r) when trying to download zip. "
+                    "Retrying in %i seconds" % (count, tries, err, wait),
+                    file=sys.stderr,
+                )
+                time.sleep(wait)
+            else:
+                print(
+                    "(%i/%i) Error occurred (%r) when trying to download zip."
+                    % (count, tries, err),
+                    file=sys.stderr,
+                )
 
 
 @validate(MD5_JSON, MD5_JSON_X)

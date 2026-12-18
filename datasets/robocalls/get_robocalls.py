@@ -27,9 +27,7 @@ from functools import wraps
 URL = "https://web.archive.org/web/20191027130452/https://robocallindex.com/history/time"
 
 HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_10_1) "
-    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/39.0.2171.95 "
-    "Safari/537.36"
+    "User-Agent": "TCPD-dataset-builder/1.0 (+https://github.com/alan-turing-institute/TCPD)"
 }
 
 MD5_JSON = "f67ec0ccb50f2a835912e5c51932c083"
@@ -94,28 +92,41 @@ def validate(checksum):
 # We can't validate the HTML as the wayback machine inserts the retrieval time
 # in the HTML, so the checksum is not constant.
 def write_html(target_path=None):
-    count = 0
     jar = {}
-    tries = 10
-    while count < tries:
-        count += 1
-        error = False
+    tries = 8
+    for count in range(1, tries + 1):
+        res = None
+        err = None
         try:
-            res = requests.get(URL, headers=HEADERS, cookies=jar)
-        except requests.exceptions.ConnectionError:
-            error = True
-        if error or not res.ok:
+            res = requests.get(URL, headers=HEADERS, cookies=jar, timeout=30)
+            if res.ok:
+                with open(target_path, "wb") as fp:
+                    fp.write(res.content)
+                return
+        except requests.exceptions.RequestException as exc:
+            err = exc
+        wait = min(5 * (2 ** (count - 1)), 60)
+        if res is not None:
+            retry_after = res.headers.get("Retry-After")
+            if retry_after and retry_after.isdigit():
+                wait = min(max(wait, int(retry_after)), 120)
+            detail = "HTTP %s" % res.status_code
+        else:
+            detail = repr(err)
+        if count < tries:
             print(
-                "(%i/%i) Error getting URL %s. Retrying in 5 seconds."
-                % (count, tries, URL),
+                "(%i/%i) Error getting URL %s (%s). Retrying in %i seconds."
+                % (count, tries, URL, detail, wait),
                 file=sys.stderr,
             )
-            time.sleep(5)
-            continue
-    if error:
-        raise ValueError("Couldn't retrieve URL %s" % URL)
-    with open(target_path, "wb") as fp:
-        fp.write(res.content)
+            time.sleep(wait)
+        else:
+            print(
+                "(%i/%i) Error getting URL %s (%s)."
+                % (count, tries, URL, detail),
+                file=sys.stderr,
+            )
+    raise ValueError("Couldn't retrieve URL %s" % URL)
 
 
 @validate(MD5_JSON)

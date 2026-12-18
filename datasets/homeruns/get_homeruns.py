@@ -21,11 +21,13 @@ import sys
 import time
 
 from functools import wraps
-from urllib.request import urlretrieve
-from urllib.error import URLError
+from http.client import HTTPException
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError, URLError
 
 # Original source of the batting csv file
 CSV_URL = "https://web.archive.org/web/20191128150525if_/https://raw.githubusercontent.com/chadwickbureau/baseballdatabank/242285f8f5e8981327cf50c07355fb034833ce4a/core/Batting.csv"
+USER_AGENT = "TCPD-dataset-builder/1.0 (+https://github.com/alan-turing-institute/TCPD)"
 
 MD5_CSV = "43d8f8135e76dcd8b77d0709e33d2221"
 MD5_JSON = "987bbab63e2c72acba1c07325303720c"
@@ -73,19 +75,34 @@ def validate(checksum):
 
 @validate(MD5_CSV)
 def download_csv(target_path=None):
-    count = 0
-    while count < 5:
-        count += 1
+    tries = 8
+    for count in range(1, tries + 1):
         try:
-            urlretrieve(CSV_URL, target_path)
+            req = Request(CSV_URL, headers={"User-Agent": USER_AGENT})
+            with urlopen(req, timeout=30) as resp:
+                data = resp.read()
+            with open(target_path, "wb") as fp:
+                fp.write(data)
             return
-        except URLError as err:
-            print(
-                "Error occurred (%r) when trying to download csv. Retrying in 5 seconds"
-                % err,
-                sys.stderr,
-            )
-            time.sleep(5)
+        except (URLError, OSError, HTTPException) as err:
+            wait = min(5 * (2 ** (count - 1)), 60)
+            if isinstance(err, HTTPError) and err.headers:
+                retry_after = err.headers.get("Retry-After")
+                if retry_after and retry_after.isdigit():
+                    wait = min(max(wait, int(retry_after)), 120)
+            if count < tries:
+                print(
+                    "(%i/%i) Error occurred (%r) when trying to download csv. "
+                    "Retrying in %i seconds" % (count, tries, err, wait),
+                    file=sys.stderr,
+                )
+                time.sleep(wait)
+            else:
+                print(
+                    "(%i/%i) Error occurred (%r) when trying to download csv."
+                    % (count, tries, err),
+                    file=sys.stderr,
+                )
 
 
 def read_csv(csv_file):
