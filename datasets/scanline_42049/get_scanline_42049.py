@@ -22,10 +22,12 @@ import time
 
 from PIL import Image
 from functools import wraps
-from urllib.request import urlretrieve
-from urllib.error import URLError
+from http.client import HTTPException
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError, URLError
 
 IMG_URL = "https://web.archive.org/web/20070611230044im_/http://www.eecs.berkeley.edu/Research/Projects/CS/vision/grouping/segbench/BSDS300/html/images/plain/normal/gray/42049.jpg"
+USER_AGENT = "TCPD-dataset-builder/1.0 (+https://github.com/alan-turing-institute/TCPD)"
 
 MD5_IMG = "75a3d395b4f3f506abb9edadacaa4d55"
 MD5_JSON = "39921dfa959576bd0b3d6c95558f17f4"
@@ -73,19 +75,34 @@ def validate(checksum):
 
 @validate(MD5_IMG)
 def download_img(target_path=None):
-    count = 0
-    while count < 5:
-        count += 1
+    tries = 8
+    for count in range(1, tries + 1):
         try:
-            urlretrieve(IMG_URL, target_path)
+            req = Request(IMG_URL, headers={"User-Agent": USER_AGENT})
+            with urlopen(req, timeout=30) as resp:
+                data = resp.read()
+            with open(target_path, "wb") as fp:
+                fp.write(data)
             return
-        except URLError as err:
-            print(
-                "Error occurred (%r) when trying to download img. Retrying in 5 seconds"
-                % err,
-                sys.stderr,
-            )
-            time.sleep(5)
+        except (URLError, OSError, HTTPException) as err:
+            wait = min(5 * (2 ** (count - 1)), 60)
+            if isinstance(err, HTTPError) and err.headers:
+                retry_after = err.headers.get("Retry-After")
+                if retry_after and retry_after.isdigit():
+                    wait = min(max(wait, int(retry_after)), 120)
+            if count < tries:
+                print(
+                    "(%i/%i) Error occurred (%r) when trying to download img. "
+                    "Retrying in %i seconds" % (count, tries, err, wait),
+                    file=sys.stderr,
+                )
+                time.sleep(wait)
+            else:
+                print(
+                    "(%i/%i) Error occurred (%r) when trying to download img."
+                    % (count, tries, err),
+                    file=sys.stderr,
+                )
 
 
 @validate(MD5_JSON)

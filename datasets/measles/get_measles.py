@@ -21,10 +21,12 @@ import sys
 import time
 
 from functools import wraps
-from urllib.request import urlretrieve
-from urllib.error import URLError
+from http.client import HTTPException
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError, URLError
 
 DAT_URL = "https://web.archive.org/web/20191128124615if_/https://ms.mcmaster.ca/~bolker/measdata/ewmeas.dat"
+USER_AGENT = "TCPD-dataset-builder/1.0 (+https://github.com/alan-turing-institute/TCPD)"
 
 MD5_DAT = "143d1dacd791df963674468c8b005bf9"
 MD5_JSON = "e42afd03be893fc7deb98514c94fa4c7"
@@ -73,19 +75,34 @@ def validate(checksum):
 
 @validate(MD5_DAT)
 def download_zip(target_path=None):
-    count = 0
-    while count < 5:
-        count += 1
+    tries = 8
+    for count in range(1, tries + 1):
         try:
-            urlretrieve(DAT_URL, target_path)
+            req = Request(DAT_URL, headers={"User-Agent": USER_AGENT})
+            with urlopen(req, timeout=30) as resp:
+                data = resp.read()
+            with open(target_path, "wb") as fp:
+                fp.write(data)
             return
-        except URLError as err:
-            print(
-                "Error occurred (%r) when trying to download zip. Retrying in 5 seconds"
-                % err,
-                sys.stderr,
-            )
-            time.sleep(5)
+        except (URLError, OSError, HTTPException) as err:
+            wait = min(5 * (2 ** (count - 1)), 60)
+            if isinstance(err, HTTPError) and err.headers:
+                retry_after = err.headers.get("Retry-After")
+                if retry_after and retry_after.isdigit():
+                    wait = min(max(wait, int(retry_after)), 120)
+            if count < tries:
+                print(
+                    "(%i/%i) Error occurred (%r) when trying to download dat. "
+                    "Retrying in %i seconds" % (count, tries, err, wait),
+                    file=sys.stderr,
+                )
+                time.sleep(wait)
+            else:
+                print(
+                    "(%i/%i) Error occurred (%r) when trying to download dat."
+                    % (count, tries, err),
+                    file=sys.stderr,
+                )
 
 
 
