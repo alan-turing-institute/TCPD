@@ -13,6 +13,7 @@ Copyright: 2019, The Alan Turing Institute
 import argparse
 import platform
 import os
+import time
 
 DATASET_DIR = "./datasets"
 
@@ -101,7 +102,7 @@ def main():
     else:
         raise ValueError("Unknown action: %s" % args.action)
 
-    for name, script in TARGETS:
+    for idx, (name, script) in enumerate(TARGETS):
         log(
             "Running %s action for dataset: %s ... " % (args.action, name),
             end="",
@@ -109,6 +110,8 @@ def main():
         )
         func(name, script)
         log("ok", flush=True)
+        if args.action == "collect" and idx < len(TARGETS) - 1:
+            time.sleep(2)
 
 
 if __name__ == "__main__":
